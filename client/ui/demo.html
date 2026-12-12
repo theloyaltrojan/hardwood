@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hardwood Heat — HUD demo</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    #demo { position: fixed; left: 10px; bottom: 10px; z-index: 100; display: flex; flex-wrap: wrap; gap: 4px; max-width: 520px;
+      padding: 8px; border-radius: 8px; background: rgba(0,0,0,.7); font: 12px system-ui; }
+    #demo button { padding: 4px 8px; border-radius: 5px; border: 1px solid #334; background: #1a2236; color: #dde; cursor: pointer; }
+    #demo button:hover { background: #26304a; }
+    body.clean #demo { display: none; }
+  </style>
+</head>
+<body>
+  <div id="game"><canvas id="cv"></canvas></div>
+  <div id="ui"></div>
+  <div id="demo"></div>
+  <script type="module">
+    // Standalone harness: mocks TEAMS / roster / snapshots / events and exercises every HUD + Sfx method.
+    import createHud from './hud.js';
+    import Sfx from '../audio.js';
+
+    const TEAMS = [
+      { key: 'owls', city: 'Harbor City', name: 'Night Owls', short: 'HCO', primary: '#1d3fa8', secondary: '#f2b632', accent: '#ffffff', court: '#18307d' },
+      { key: 'flares', city: 'Mesa Verde', name: 'Solar Flares', short: 'MVF', primary: '#f26419', secondary: '#2b1a12', accent: '#ffe08a', court: '#b8480f' },
+      { key: 'tide', city: 'Port Calloway', name: 'Riptide', short: 'PCR', primary: '#0f9d8a', secondary: '#0b2f3a', accent: '#e8fffb', court: '#0b6f62' },
+      { key: 'peaks', city: 'Granite Falls', name: 'Summit', short: 'GFS', primary: '#5b2a86', secondary: '#c9c9d6', accent: '#ffffff', court: '#432064' },
+      { key: 'volts', city: 'Ironbridge', name: 'Voltage', short: 'IBV', primary: '#d6e021', secondary: '#121212', accent: '#ffffff', court: '#9aa317' },
+      { key: 'foxes', city: 'Redwood Bay', name: 'Ember Foxes', short: 'RBF', primary: '#a11d33', secondary: '#f4efe6', accent: '#d9a441', court: '#7a1426' },
+      { key: 'kings', city: 'Coral Springs', name: 'Mantas', short: 'CSM', primary: '#0a1a2f', secondary: '#38bdf8', accent: '#ffffff', court: '#10243f' },
+      { key: 'quarry', city: 'Stoneport', name: 'Quarrymen', short: 'STQ', primary: '#6b6f76', secondary: '#e35d2a', accent: '#111111', court: '#4d5056' },
+    ];
+    const NAMES = [
+      ['Kai Mercer', 'PG', 3, 1.88], ['Dorian Vale', 'SG', 11, 1.96], ['Theo Ashby', 'SF', 23, 2.01], ['Marcus Quill', 'PF', 32, 2.06], ['Obi Lantern', 'C', 50, 2.13],
+      ['Rennick Hale', 'PG', 1, 1.85], ['Jalen Corso', 'SG', 7, 1.95], ['Silas Brant', 'SF', 21, 2.0], ['Emeka Stone', 'PF', 35, 2.08], ['Viktor Rusk', 'C', 44, 2.16],
+    ];
+    const rnd = (a, b) => Math.round(a + Math.random() * (b - a));
+    const players = NAMES.map(([name, role, number, height], i) => ({
+      id: 100 + i, side: i < 5 ? 0 : 1, slot: i % 5, name: i === 0 ? 'Teddy' : name, human: i === 0 || i === 7, ctrl: i === 0 || i === 7,
+      role, number, height, skin: i % 5, hair: i % 4, beard: i % 3 === 0, acc: i % 16,
+      ratings: { ovr: rnd(72, 94), three: rnd(55, 95), mid: rnd(60, 92), close: rnd(60, 95), dunk: rnd(40, 98), speed: rnd(55, 95), def: rnd(55, 95), reb: rnd(40, 95) },
+    }));
+    const roster = { t: 'roster', teams: [0, 1], players };
+    const ME = 100;
+
+    const stats = {};
+    for (const p of players) {
+      const fga = rnd(3, 14), fgm = rnd(1, fga), tpa = rnd(0, 6), tpm = rnd(0, tpa), fta = rnd(0, 6), ftm = rnd(0, fta);
+      stats[p.id] = [fgm * 2 + tpm + ftm, rnd(0, 11), rnd(0, 8), rnd(0, 3), rnd(0, 3), fgm, fga, tpm, tpa, ftm, fta, rnd(0, 4), rnd(4, 11) + Math.random()];
+    }
+
+    const sfx = new Sfx();
+    // must not throw before init()
+    sfx.bounce(1); sfx.swish(); sfx.rim(1); sfx.board(); sfx.buzzer(); sfx.whistle(); sfx.cheer(1); sfx.swipe(); sfx.perfect();
+    sfx.squeak(); sfx.dunk(); sfx.crowdAmbience(0.4); sfx.announce('test'); sfx.setAnnouncer(false);
+
+    const hud = createHud({ TEAMS, sfx });
+    window.__hud = hud; window.__sfx = sfx;
+
+    // ---------------- fake 3D camera + court so the HUD has something to sit on
+    const cv = document.getElementById('cv'), g = cv.getContext('2d');
+    const cam = { x: 0, y: 10.5, z: -21 }, tgt = { x: 0, y: 0.5, z: 0 };
+    function basis() {
+      let f = [tgt.x - cam.x, tgt.y - cam.y, tgt.z - cam.z]; const fl = Math.hypot(...f); f = f.map((v) => v / fl);
+      let r = [-f[2], 0, f[0]]; const rl = Math.hypot(...r); r = r.map((v) => v / rl);       // cross(f, up)
+      const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]]; // cross(r, f)
+      return { f, r, u };
+    }
+    const BS = basis();
+    function project(x, y, z) {
+      const d = [x - cam.x, y - cam.y, z - cam.z];
+      const dot = (a) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+      const cz = dot(BS.f), F = innerHeight / (2 * Math.tan((40 * Math.PI) / 360));
+      return { x: innerWidth / 2 + (dot(BS.r) / cz) * F, y: innerHeight / 2 - (dot(BS.u) / cz) * F, vis: cz > 0.1 };
+    }
+    function drawCourt(bodies, ballPos) {
+      cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio;
+      cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+      g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      const grd = g.createLinearGradient(0, 0, 0, innerHeight); grd.addColorStop(0, '#07090f'); grd.addColorStop(1, '#151a26');
+      g.fillStyle = grd; g.fillRect(0, 0, innerWidth, innerHeight);
+      const poly = (pts, fill, stroke) => { g.beginPath(); pts.forEach(([x, z], i) => { const p = project(x, 0, z); i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); }); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } };
+      poly([[-15, -8.5], [15, -8.5], [15, 8.5], [-15, 8.5]], '#2a1d14');
+      poly([[-14, -7.5], [14, -7.5], [14, 7.5], [-14, 7.5]], '#b98552', 'rgba(255,255,255,.85)');
+      for (const s of [-1, 1]) poly([[s * 14, -2.45], [s * 8.2, -2.45], [s * 8.2, 2.45], [s * 14, 2.45]], s > 0 ? '#1d3fa8' : '#1d3fa8', 'rgba(255,255,255,.85)');
+      const circ = (cx, r) => { g.beginPath(); for (let a = 0; a <= 64; a++) { const t = (a / 64) * Math.PI * 2; const p = project(cx + Math.cos(t) * r, 0, Math.sin(t) * r); a ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); } g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke(); };
+      circ(0, 1.8); poly([[0, -7.5], [0, 7.5]], null, 'rgba(255,255,255,.85)');
+      for (const [id, b] of bodies) {
+        const p = players.find((q) => q.id === id); const feet = project(b.x, 0, b.z), head = project(b.x, b.height, b.z);
+        const w = (feet.y - head.y) * 0.22;
+        g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(feet.x, feet.y, w * 1.2, w * 0.35, 0, 0, 7); g.fill();
+        g.fillStyle = TEAMS[p.side === 0 ? 0 : 1].primary; g.fillRect(feet.x - w / 2, head.y + w, w, feet.y - head.y - w);
+        g.fillStyle = '#7b4b2a'; g.beginPath(); g.arc(feet.x, head.y + w * 0.5, w * 0.45, 0, 7); g.fill();
+      }
+      const bp = project(ballPos.x, ballPos.y, ballPos.z); g.fillStyle = '#e2621a'; g.beginPath(); g.arc(bp.x, bp.y, 5, 0, 7); g.fill();
+    }
+
+    // ---------------- simulated game
+    const sim = { t: 0, clock: 180, sc: 24, q: 1, ph: 'play', pt: 0, s: [0, 0], po: 0, tf: [2, 5], meter: { active: false, frames: 0, flashT: 0, label: '', good: false, ft: false }, stamina: 0.7 };
+    const bodies = new Map();
+    function step(dt) {
+      sim.t += dt;
+      if (sim.ph === 'play') { sim.clock = Math.max(0, sim.clock - dt); sim.sc = sim.sc - dt; if (sim.sc < 0) sim.sc = 24; }
+      if (sim.pt > 0) sim.pt = Math.max(0, sim.pt - dt);
+      players.forEach((p, i) => {
+        const a = sim.t * 0.35 + i * 1.3;
+        const x = (p.side === 0 ? 1 : -1) * (2 + (i % 5) * 1.9) + Math.sin(a) * 1.2;
+        const z = -5 + (i % 5) * 2.5 + Math.cos(a * 1.3) * 0.8;
+        bodies.set(p.id, { x, y: 0, z, height: p.height });
+      });
+      const m = sim.meter;
+      if (m.active && !m.freeze) { m.frames += dt * 60; if (m.frames >= 48 * 1.3) m.active = false; }
+      if (m.flashT > 0) m.flashT -= dt;
+    }
+    function snapshot() {
+      const me = bodies.get(ME);
+      return {
+        t: 's', k: Math.round(sim.t * 60), c: sim.clock, sc: sim.sc, q: sim.q, ph: sim.ph, pt: sim.pt, s: sim.s, po: sim.po, tf: sim.tf,
+        b: [me.x + 0.3, 1, me.z, 0, ME, 0, 0, 0],
+        p: players.map((p) => { const b = bodies.get(p.id); return [p.id, b.x, b.z, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]; }),
+      };
+    }
+    let last = performance.now();
+    function frame(t) {
+      const dt = Math.min(0.05, (t - last) / 1000); last = t;
+      step(dt);
+      const snap = snapshot();
+      drawCourt(bodies, { x: snap.b[0], y: 1, z: snap.b[2] });
+      hud.update(snap, { meId: ME, project, bodies, stamina: sim.stamina, meter: sim.meter });
+      requestAnimationFrame(frame);
+    }
+
+    // ---------------- scripted actions
+    const ev = (e) => hud.event({ t: 'ev', ...e });
+    const A = {
+      lobby: () => hud.showLobby({ name: '', room: 'friday-run', team: 'auto', lock: false, home: 0, away: 1, quarter: 180, difficulty: 1, gfx: 'high' }, (o) => { console.log('onJoin', JSON.stringify(o)); start(o); }),
+      join: () => document.querySelector('.lb-play')?.click(),
+      intro: () => hud.showIntro({ home: players.filter((p) => p.side === 0), away: players.filter((p) => p.side === 1) }),
+      introOff: () => hud.showIntro(null),
+      box: () => hud.showBoxScore(true),
+      boxOff: () => hud.showBoxScore(false),
+      replay: () => hud.setReplay(true),
+      replayOff: () => hud.setReplay(false),
+      dunk: () => { sim.s[0] += 2; ev({ k: 'score', team: 0, pts: 2, by: 103, ast: 100, swish: false, kind: 'dunk', hx: 12.4, andOne: false }); },
+      three: () => { sim.s[1] += 3; ev({ k: 'score', team: 1, pts: 3, by: 106, ast: null, swish: true, kind: 'jumpshot', hx: -12.4, andOne: false }); },
+      andOne: () => { sim.s[0] += 2; ev({ k: 'score', team: 0, pts: 2, by: 100, ast: null, swish: false, kind: 'layup', hx: 12.4, andOne: true }); },
+      oop: () => { ev({ k: 'alleyoop', from: 100, to: 104 }); setTimeout(() => { sim.s[0] += 2; ev({ k: 'score', team: 0, pts: 2, by: 104, ast: 100, kind: 'alleyoop', swish: false, hx: 12.4 }); }, 600); },
+      block: () => ev({ k: 'block', id: 109, shooter: 101 }),
+      steal: () => ev({ k: 'steal', id: 105, from: 100, pick: false }),
+      pick: () => ev({ k: 'steal', id: 102, from: 106, pick: true }),
+      ankle: () => ev({ k: 'ankle', id: 105, by: 100 }),
+      foul: () => { sim.tf[1]++; ev({ k: 'foul', id: 108, on: 100, kind: 'shooting', fts: 2 }); },
+      ft: () => {
+        sim.ph = 'ft'; ev({ k: 'ftstart', id: 100, n: 1, of: 2 });
+        Object.assign(sim.meter, { active: true, frames: 0, flashT: 0, ft: true, freeze: false });
+        setTimeout(() => { Object.assign(sim.meter, { active: false, flashT: 1.2, label: 'PERFECT', good: true }); ev({ k: 'release', id: ME, label: 'PERFECT', m: 0.88, perfect: true, prob: 0.95, three: false, ft: true }); }, 700);
+        setTimeout(() => { sim.s[0] += 1; ev({ k: 'ftresult', id: 100, make: true, n: 1, of: 2 }); ev({ k: 'score', team: 0, pts: 1, by: 100, kind: 'ft', swish: true }); ev({ k: 'ftstart', id: 100, n: 2, of: 2 }); }, 1500);
+        setTimeout(() => { ev({ k: 'ftresult', id: 100, make: false, n: 2, of: 2 }); sim.ph = 'play'; }, 2600);
+      },
+      meter: () => {
+        Object.assign(sim.meter, { active: true, frames: 0, flashT: 0, ft: false, freeze: false });
+        setTimeout(() => { Object.assign(sim.meter, { active: false, flashT: 1.2, label: 'SLIGHTLY LATE', good: false }); ev({ k: 'release', id: ME, label: 'SLIGHTLY LATE', m: 0.97, perfect: false, prob: 0.4, three: true, ft: false }); }, 900);
+      },
+      meterHold: () => Object.assign(sim.meter, { active: true, frames: 42.5, flashT: 0, ft: false, freeze: true }),
+      meterRelease: () => Object.assign(sim.meter, { active: false, freeze: false, flashT: 30, label: 'PERFECT', good: true }),
+      misc: () => {
+        ev({ k: 'tip' }); ev({ k: 'rebound', id: 104, offensive: true }); ev({ k: 'turnover', reason: 'out of bounds', team: 1 });
+        ev({ k: 'join', name: 'Rival', team: 1 }); ev({ k: 'leave', name: 'Ghost' }); ev({ k: 'control', id: 107, name: 'Rival' });
+        ev({ k: 'bounce', v: 4 }); ev({ k: 'rim', v: 3, hx: 12.4 }); ev({ k: 'board', hx: 12.4 }); ev({ k: 'swipe', id: 105 });
+        ev({ k: 'drive', id: 100, kind: 'dunk' }); ev({ k: 'move', id: 100, kind: 'crossover' }); ev({ k: 'pass', from: 100, to: 101, lob: true }); ev({ k: 'gather', id: 100 });
+      },
+      buzzer: () => ev({ k: 'buzzer', q: 1 }),
+      final: () => { sim.ph = 'final'; sim.pt = 15; sim.s = [98, 91]; ev({ k: 'final', score: [98, 91], winner: 0 }); },
+      play: () => { sim.ph = 'play'; },
+      pregame: () => { sim.ph = 'pregame'; sim.pt = 8; },
+      toast: () => hud.toast('CUSTOM', 'Generic toast', '#38bdf8'),
+      ann: () => { sfx.init(); sfx.setAnnouncer(!sfx.announcer); },
+      crowd: () => { sfx.init(); sfx.crowdAmbience(0.8); },
+      labels: () => { hud.setPing(rnd(20, 180)); hud.setCamLabel('Broadcast cam'); hud.setGfxLabel('High'); },
+      stats: () => { for (const id in stats) stats[id][0] += rnd(0, 2); hud.setStats({ t: 'stats', players: stats }); },
+    };
+    function start() {
+      hud.setRoom('friday-run', ME);
+      hud.setRoster(roster);
+      hud.setStats({ t: 'stats', players: stats });
+      A.labels();
+    }
+    window.__A = A;
+    const panel = document.getElementById('demo');
+    for (const k of Object.keys(A)) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => A[k](); panel.appendChild(b); }
+
+    requestAnimationFrame(frame);
+    const q = new URLSearchParams(location.search);
+    if (q.has('clean')) document.body.classList.add('clean');
+    const mode = q.get('mode') || 'lobby';
+    if (mode === 'lobby') A.lobby();
+    else { start(); if (A[mode]) setTimeout(() => A[mode](), 200); }
+  </script>
+</body>
+</html>

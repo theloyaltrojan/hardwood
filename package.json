@@ -1,0 +1,22 @@
+{
+  "name": "hardwood-heat",
+  "version": "1.0.0",
+  "description": "Hardwood Heat: original browser 5v5 basketball (three.js client, Node authoritative server)",
+  "main": "server/index.js",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 server/prediction.test.js \"tests/**/*.test.mjs\"",
+    "test:fast": "node --test server/prediction.test.js \"tests/v3/**/*.test.mjs\" \"tests/anim/*.test.mjs\"",
+    "test:ai": "node --test --test-concurrency=1 \"tests/ai/*.test.mjs\"",
+    "test:integration": "node --test --test-concurrency=1 \"tests/v3/integration/*.test.mjs\"",
+    "start": "node server/index.js",
+    "models": "/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/build_all.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  }
+}
